@@ -43,6 +43,30 @@ const userSchema = new mongoose.Schema({
     type: Boolean,
     default: false,
   },
+  // Add these fields to your User schema
+twoFactorEnabled: {
+  type: Boolean,
+  default: false,
+},
+twoFactorSecret: {
+  type: String,
+  select: false,
+},
+twoFactorTempSecret: {
+  type: String,
+  select: false,
+},
+twoFactorMethod: {
+  type: String,
+  enum: ['authenticator', 'sms', 'email'],
+  default: 'authenticator',
+},
+twoFactorBackupCodes: [
+  {
+    code: String,
+    used: { type: Boolean, default: false },
+  },
+],
   otp: {
     code: String,
     expiresAt: Date,

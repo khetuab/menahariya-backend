@@ -63,5 +63,22 @@ router.post('/change-password', protect, changePasswordValidation, validate, aut
 router.post('/refresh', authController.refreshToken);
 router.post('/logout', protect, authController.logout);
 router.get('/verify', protect, authController.verifyToken);
+router.post('/2fa/setup', protect, authController.setup2FA);
+router.post('/2fa/verify', protect, authController.verify2FA);
+router.post('/2fa/disable', protect, authController.disable2FA);
+router.post('/2fa/verify-login', authController.verify2FALogin);
+router.get('/2fa/debug', protect, authController.debug2FA);
+router.post('/2fa/force-disable', protect, authController.forceDisable2FA);
+router.get('/2fa/debug-me', protect, authController.debugUser2FA);
+router.get('/2fa/debug/:userId', protect, async (req, res) => {
+  const user = await User.findById(req.params.userId).select('+twoFactorSecret +twoFactorTempSecret');
+  res.json({
+    userId: user._id,
+    twoFactorEnabled: user.twoFactorEnabled,
+    hasSecret: !!user.twoFactorSecret,
+    secretPreview: user.twoFactorSecret ? user.twoFactorSecret.substring(0, 8) + '...' : null,
+    backupCodesCount: user.twoFactorBackupCodes?.length || 0,
+  });
+});
 
 module.exports = router;

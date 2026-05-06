@@ -26,6 +26,8 @@ const notificationRoutes = require('./src/routes/notificationRoutes');
 const adminRoutes = require('./src/routes/adminRoutes');
 const routeRoutes = require('./src/routes/routeRoutes');
 const vehicleRoutes = require('./src/routes/vehicleRoutes');
+const supportRoutes = require('./src/routes/supportRoutes');
+
 
 // Import middleware
 const { errorHandler } = require('./src/middleware/errorHandler');
@@ -141,6 +143,8 @@ app.use('/api/notifications', notificationRoutes);
 app.use('/api/routes', routeRoutes);
 app.use('/api/vehicles', vehicleRoutes);
 app.use('/api/admin', adminRoutes);
+app.use('/api/support', supportRoutes);
+
 
 // Health check route
 app.get('/health', (req, res) => {

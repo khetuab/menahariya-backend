@@ -8,6 +8,7 @@ const { validate } = require('../middleware/validation');
 const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
+const Booking = require('../models/Booking');  
 // ==================== Dashboard Routes ====================
 const notificationController = require('../controllers/notificationController');
 // All admin routes require authentication and admin role
@@ -181,6 +182,83 @@ router.post('/profile/upload-image', protect, restrictTo('admin'), upload.single
 
 // ==================== Settings Management Routes ====================
 
+// In your backend routes (e.g., adminRoutes.js or bookingRoutes.js)
+
+router.get('/bookings', protect, restrictTo('admin'), async (req, res) => {
+  try {
+    const { page = 1, limit = 20, search, status, paymentStatus, date } = req.query;
+    
+    let query = {};
+    
+    if (status && status !== 'all') query.bookingStatus = status;
+    if (paymentStatus && paymentStatus !== 'all') query.paymentStatus = paymentStatus;
+    if (date) {
+      const startDate = new Date(date);
+      const endDate = new Date(date);
+      endDate.setDate(endDate.getDate() + 1);
+      query.createdAt = { $gte: startDate, $lt: endDate };
+    }
+    if (search && search.trim()) {
+      query.$or = [
+        { 'ticketNumber': { $regex: search, $options: 'i' } },
+        { 'passengerDetails.name': { $regex: search, $options: 'i' } },
+        { 'passengerDetails.phone': { $regex: search, $options: 'i' } }
+      ];
+    }
+    
+    const bookings = await Booking.find(query)
+      .populate('tripId')
+      .populate('userId', 'fullName email phone')
+      .sort({ createdAt: -1 })
+      .skip((parseInt(page) - 1) * parseInt(limit))
+      .limit(parseInt(limit));
+      
+    const total = await Booking.countDocuments(query);
+    
+    res.status(200).json({
+      success: true,
+      data: bookings,
+      pagination: {
+        page: parseInt(page),
+        limit: parseInt(limit),
+        total,
+        pages: Math.ceil(total / limit)
+      }
+    });
+  } catch (error) {
+    console.error('Error fetching admin bookings:', error);
+    res.status(500).json({ 
+      success: false, 
+      message: error.message 
+    });
+  }
+});
+
+// Get single booking details for admin
+router.get('/bookings/:id', protect, restrictTo('admin'), async (req, res) => {
+  try {
+    const booking = await Booking.findById(req.params.id)
+      .populate('tripId')
+      .populate('userId', 'fullName email phone');
+    
+    if (!booking) {
+      return res.status(404).json({
+        success: false,
+        message: 'Booking not found'
+      });
+    }
+    
+    res.status(200).json({
+      success: true,
+      data: booking
+    });
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      message: error.message
+    });
+  }
+});
 // ==================== Settings Management Routes ====================
 
 // Get system settings
@@ -1025,53 +1103,86 @@ router.patch('/users/:userId', protect, restrictTo('admin'), async (req, res) =>
 });
 
 // Toggle user status
-router.patch('/users/:userId/status', protect, restrictTo('admin'), async (req, res) => {
+router.patch('/:userId/status', protect, restrictTo('admin'), async (req, res) => {
   try {
     const User = require('../models/User');
     const { userId } = req.params;
     const { isActive } = req.body;
-    
-    const user = await User.findByIdAndUpdate(userId, { isActive }, { new: true });
-    
+
+    const user = await User.findByIdAndUpdate(
+      userId,
+      { isActive },
+      { new: true }
+    );
+
     if (!user) {
-      return res.status(404).json({ success: false, message: 'User not found' });
+      return res.status(404).json({
+        success: false,
+        message: 'User not found'
+      });
     }
-    
+
     res.json({
       success: true,
       message: isActive ? 'User activated' : 'User deactivated'
     });
+
   } catch (error) {
     console.error('Error toggling user status:', error);
-    res.status(500).json({ success: false, message: error.message });
+
+    res.status(500).json({
+      success: false,
+      message: error.message
+    });
   }
 });
 
 // Reset user password
-router.post('/users/:userId/reset-password', protect, restrictTo('admin'), async (req, res) => {
-  try {
-    const User = require('../models/User');
-    const bcrypt = require('bcryptjs');
-    const { userId } = req.params;
-    const { password } = req.body;
-    
-    const salt = await bcrypt.genSalt(10);
-    const hashedPassword = await bcrypt.hash(password, salt);
-    
-    await User.findByIdAndUpdate(userId, { password: hashedPassword });
-    
-    res.json({
-      success: true,
-      message: 'Password reset successfully'
-    });
-  } catch (error) {
-    console.error('Error resetting password:', error);
-    res.status(500).json({ success: false, message: error.message });
+router.post(
+  '/:userId/reset-password',
+  protect,
+  restrictTo('admin'),
+  async (req, res) => {
+    try {
+      const User = require('../models/User');
+      const bcrypt = require('bcryptjs');
+
+      const { userId } = req.params;
+      const { password } = req.body;
+
+      const salt = await bcrypt.genSalt(10);
+      const hashedPassword = await bcrypt.hash(password, salt);
+
+      const user = await User.findByIdAndUpdate(
+        userId,
+        { password: hashedPassword },
+        { new: true }
+      );
+
+      if (!user) {
+        return res.status(404).json({
+          success: false,
+          message: 'User not found',
+        });
+      }
+
+      res.json({
+        success: true,
+        message: 'Password reset successfully',
+      });
+    } catch (error) {
+      console.error('Error resetting password:', error);
+
+      res.status(500).json({
+        success: false,
+        message: error.message,
+      });
+    }
   }
-});
+);
 
 // Delete user
-router.delete('/users/:userId', protect, restrictTo('admin'), async (req, res) => {
+router.delete('/:userId', protect, restrictTo('admin'), async (req, res) => {
   try {
     const User = require('../models/User');
     const { userId } = req.params;
@@ -1118,12 +1229,26 @@ router.get('/trips', protect, restrictTo('admin', 'ticketing_staff'), async (req
     const query = {};
     if (status) query.status = status;
     if (date) {
-      const startDate = new Date(date);
-      startDate.setHours(0, 0, 0, 0);
-      const endDate = new Date(date);
-      endDate.setHours(23, 59, 59, 999);
-      query.departureTime = { $gte: startDate, $lte: endDate };
-    }
+
+  const selectedDate = new Date(date);
+
+  const startDate = new Date(
+    selectedDate.getFullYear(),
+    selectedDate.getMonth(),
+    selectedDate.getDate()
+  );
+
+  const endDate = new Date(
+    selectedDate.getFullYear(),
+    selectedDate.getMonth(),
+    selectedDate.getDate() + 1
+  );
+
+  query.departureTime = {
+    $gte: startDate,
+    $lt: endDate,
+  };
+}
     
     const trips = await Trip.find(query)
       .populate('routeId')
