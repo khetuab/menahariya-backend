@@ -61,6 +61,7 @@ router.post('/forgot-password', body('phone').notEmpty(), validate, authControll
 router.post('/reset-password', passwordResetValidation, validate, authController.resetPassword);
 router.post('/change-password', protect, changePasswordValidation, validate, authController.changePassword);
 router.post('/refresh', authController.refreshToken);
+router.post('/verify-password', protect, authController.verifyPassword);
 router.post('/logout', protect, authController.logout);
 router.get('/verify', protect, authController.verifyToken);
 router.post('/2fa/setup', protect, authController.setup2FA);

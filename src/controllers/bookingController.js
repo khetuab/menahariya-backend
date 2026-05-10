@@ -322,6 +322,49 @@ exports.confirmBooking = catchAsync(async (req, res, next) => {
   });
 });
 
+// @desc    Update booking status (Admin only)
+// @route   PATCH /api/bookings/admin/bookings/:id/status
+// @access  Private/Admin
+exports.updateBookingStatus = catchAsync(async (req, res, next) => {
+  const { id } = req.params;
+  const { bookingStatus } = req.body;
+
+  const booking = await Booking.findById(id);
+  if (!booking) {
+    return next(new AppError('Booking not found', 404));
+  }
+
+  booking.bookingStatus = bookingStatus;
+  await booking.save();
+
+  res.status(200).json({
+    success: true,
+    data: booking,
+    message: 'Booking status updated successfully'
+  });
+});
+
+// @desc    Update payment status (Admin only)
+// @route   PATCH /api/bookings/admin/bookings/:id/payment
+// @access  Private/Admin
+exports.updatePaymentStatus = catchAsync(async (req, res, next) => {
+  const { id } = req.params;
+  const { paymentStatus } = req.body;
+
+  const booking = await Booking.findById(id);
+  if (!booking) {
+    return next(new AppError('Booking not found', 404));
+  }
+
+  booking.paymentStatus = paymentStatus;
+  await booking.save();
+
+  res.status(200).json({
+    success: true,
+    data: booking,
+    message: 'Payment status updated successfully'
+  });
+});
 // @desc    Get booking details
 // @route   GET /api/bookings/:id
 // @access  Private

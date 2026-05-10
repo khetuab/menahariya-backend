@@ -58,6 +58,29 @@ const formatToInternational = (phone) => {
   return digits;
 };
 
+// @desc    Verify password without login
+// @route   POST /api/auth/verify-password
+// @access  Private
+exports.verifyPassword = catchAsync(async (req, res, next) => {
+  const { password } = req.body;
+  
+  if (!password) {
+    return next(new AppError('Password is required', 400));
+  }
+  
+  const user = await User.findById(req.user.id).select('+password');
+  if (!user) {
+    return next(new AppError('User not found', 404));
+  }
+  
+  const isMatch = await user.comparePassword(password);
+  
+  res.status(200).json({
+    success: true,
+    valid: isMatch,
+    message: isMatch ? 'Password verified' : 'Invalid password'
+  });
+});
 // @desc    Register user
 // @route   POST /api/auth/register
 // @access  Public

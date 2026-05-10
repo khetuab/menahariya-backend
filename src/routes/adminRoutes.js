@@ -185,6 +185,7 @@ router.post('/profile/upload-image', protect, restrictTo('admin'), upload.single
 
 // In your backend routes (e.g., adminRoutes.js or bookingRoutes.js)
 
+// Get all bookings for admin - FIXED VERSION
 router.get('/bookings', protect, restrictTo('admin'), async (req, res) => {
   try {
     const { page = 1, limit = 20, search, status, paymentStatus, date } = req.query;
@@ -195,30 +196,55 @@ router.get('/bookings', protect, restrictTo('admin'), async (req, res) => {
     if (paymentStatus && paymentStatus !== 'all') query.paymentStatus = paymentStatus;
     if (date) {
       const startDate = new Date(date);
+      startDate.setHours(0, 0, 0, 0);
       const endDate = new Date(date);
-      endDate.setDate(endDate.getDate() + 1);
-      query.createdAt = { $gte: startDate, $lt: endDate };
+      endDate.setHours(23, 59, 59, 999);
+      query.createdAt = { $gte: startDate, $lte: endDate };
     }
     if (search && search.trim()) {
       query.$or = [
-        { 'ticketNumber': { $regex: search, $options: 'i' } },
+        { _id: { $regex: search, $options: 'i' } },
         { 'passengerDetails.name': { $regex: search, $options: 'i' } },
         { 'passengerDetails.phone': { $regex: search, $options: 'i' } }
       ];
     }
     
     const bookings = await Booking.find(query)
-      .populate('tripId')
+      .populate({
+        path: 'tripId',
+        populate: { 
+          path: 'routeId',  // ← This populates routeId inside tripId
+          model: 'Route'    // ← Explicitly specify the model
+        }
+      })
       .populate('userId', 'fullName email phone')
       .sort({ createdAt: -1 })
       .skip((parseInt(page) - 1) * parseInt(limit))
       .limit(parseInt(limit));
-      
+    
+    // Transform bookings to include route info directly
+    const transformedBookings = bookings.map(booking => {
+      const bookingObj = booking.toObject();
+      // Add route info directly to trip for easier frontend access
+      if (bookingObj.tripId) {
+        const route = bookingObj.tripId.routeId;
+        bookingObj.trip = {
+          id: bookingObj.tripId._id,
+          origin: route?.origin || bookingObj.tripId.origin || 'N/A',
+          destination: route?.destination || bookingObj.tripId.destination || 'N/A',
+          departureTime: bookingObj.tripId.departureTime,
+          arrivalTime: bookingObj.tripId.arrivalTime,
+          price: bookingObj.tripId.price
+        };
+      }
+      return bookingObj;
+    });
+    
     const total = await Booking.countDocuments(query);
     
     res.status(200).json({
       success: true,
-      data: bookings,
+      data: transformedBookings,
       pagination: {
         page: parseInt(page),
         limit: parseInt(limit),
@@ -235,11 +261,17 @@ router.get('/bookings', protect, restrictTo('admin'), async (req, res) => {
   }
 });
 
-// Get single booking details for admin
+// Get single booking details for admin - FIXED VERSION
 router.get('/bookings/:id', protect, restrictTo('admin'), async (req, res) => {
   try {
     const booking = await Booking.findById(req.params.id)
-      .populate('tripId')
+      .populate({
+        path: 'tripId',
+        populate: { 
+          path: 'routeId',  // ← FIXED: Properly populate routeId
+          model: 'Route'
+        }
+      })
       .populate('userId', 'fullName email phone');
     
     if (!booking) {
@@ -249,15 +281,67 @@ router.get('/bookings/:id', protect, restrictTo('admin'), async (req, res) => {
       });
     }
     
+    const bookingObj = booking.toObject();
+    // Add route info directly to trip
+    if (bookingObj.tripId) {
+      const route = bookingObj.tripId.routeId;
+      bookingObj.trip = {
+        id: bookingObj.tripId._id,
+        origin: route?.origin || bookingObj.tripId.origin || 'N/A',
+        destination: route?.destination || bookingObj.tripId.destination || 'N/A',
+        departureTime: bookingObj.tripId.departureTime,
+        arrivalTime: bookingObj.tripId.arrivalTime,
+        price: bookingObj.tripId.price
+      };
+    }
+    
     res.status(200).json({
       success: true,
-      data: booking
+      data: bookingObj
     });
   } catch (error) {
+    console.error('Error fetching booking details:', error);
     res.status(500).json({
       success: false,
       message: error.message
     });
+  }
+});
+// In your bookingRoutes.js file, add these routes:
+
+// Update booking status
+router.patch('/:id/status', protect, restrictTo('admin'), async (req, res) => {
+  try {
+    const booking = await Booking.findByIdAndUpdate(
+      req.params.id,
+      { bookingStatus: req.body.bookingStatus },
+      { new: true }
+    );
+    if (!booking) {
+      return res.status(404).json({ success: false, message: 'Booking not found' });
+    }
+    res.json({ success: true, data: booking });
+  } catch (error) {
+    console.error('Error updating booking status:', error);
+    res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+// Update payment status
+router.patch('/:id/payment', protect, restrictTo('admin'), async (req, res) => {
+  try {
+    const booking = await Booking.findByIdAndUpdate(
+      req.params.id,
+      { paymentStatus: req.body.paymentStatus },
+      { new: true }
+    );
+    if (!booking) {
+      return res.status(404).json({ success: false, message: 'Booking not found' });
+    }
+    res.json({ success: true, data: booking });
+  } catch (error) {
+    console.error('Error updating payment status:', error);
+    res.status(500).json({ success: false, message: error.message });
   }
 });
 // ==================== Settings Management Routes ====================
@@ -596,6 +680,7 @@ router.get('/dashboard/stats', protect, restrictTo('admin', 'ticketing_staff'), 
       totalStaff,
       totalTrips,
       totalBookings,
+      confirmedBookings,        // ← ADD THIS
       totalCargo,
       totalRevenue,
       todayRevenue,
@@ -613,6 +698,7 @@ router.get('/dashboard/stats', protect, restrictTo('admin', 'ticketing_staff'), 
       User.countDocuments({ role: { $in: ['ticketing_staff', 'cargo_staff'] }, isActive: true }),
       Trip.countDocuments({}),
       Booking.countDocuments({}),
+      Booking.countDocuments({ bookingStatus: 'confirmed' }),  // ← ADD THIS
       Cargo.countDocuments({}),
       Payment.aggregate([{ $match: { status: 'completed' } }, { $group: { _id: null, total: { $sum: '$amount' } } }]),
       Payment.aggregate([{ $match: { status: 'completed', createdAt: { $gte: startDate } } }, { $group: { _id: null, total: { $sum: '$amount' } } }]),
@@ -632,6 +718,7 @@ router.get('/dashboard/stats', protect, restrictTo('admin', 'ticketing_staff'), 
       totalStaff: totalStaff || 0,
       totalTrips: totalTrips || 0,
       totalBookings: totalBookings || 0,
+      confirmedBookings: confirmedBookings || 0,  // ← ADD THIS
       totalCargo: totalCargo || 0,
       totalRevenue: totalRevenue[0]?.total || 0,
       todayRevenue: todayRevenue[0]?.total || 0,
@@ -885,10 +972,10 @@ router.get('/dashboard/booking-analytics', protect, restrictTo('admin'), async (
 });
 
 // Get cargo analytics
+// Get cargo analytics
 router.get('/dashboard/cargo-analytics', protect, restrictTo('admin'), async (req, res) => {
   try {
     const Cargo = require('../models/Cargo');
-    const Payment = require('../models/Payment');
     
     const [
       totalCargo,
@@ -903,13 +990,14 @@ router.get('/dashboard/cargo-analytics', protect, restrictTo('admin'), async (re
       Cargo.countDocuments({}),
       Cargo.countDocuments({ status: 'delivered' }),
       Cargo.countDocuments({ status: 'in_transit' }),
-      Cargo.countDocuments({ status: 'pending' }),
+      Cargo.countDocuments({ status: { $in: ['registered', 'loaded'] } }), // Fixed: pending means registered/loaded
       Cargo.aggregate([{ $group: { _id: null, total: { $sum: '$weight' } } }]),
-      Cargo.aggregate([{ $group: { _id: '$type', count: { $sum: 1 } } }]),
+      Cargo.aggregate([{ $group: { _id: '$cargoType', count: { $sum: 1 } } }]), // Fixed: use 'cargoType' not 'type'
       Cargo.aggregate([{ $group: { _id: '$destination', count: { $sum: 1 } } }]),
-      Payment.aggregate([
-        { $match: { type: 'cargo', status: 'completed' } },
-        { $group: { _id: null, total: { $sum: '$amount' } } }
+      // Calculate revenue from delivered cargo fees (not from Payment collection)
+      Cargo.aggregate([
+        { $match: { status: 'delivered' } },
+        { $group: { _id: null, total: { $sum: '$fee' } } }
       ])
     ]);
     

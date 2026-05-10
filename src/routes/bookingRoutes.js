@@ -26,11 +26,24 @@ const ticketValidation = [
   body('tripId').optional()
 ];
 
+// ==================== ADMIN BOOKING ROUTES ====================
+// These must come BEFORE the /:id route
+
+// Get all bookings (admin)
+router.get('/admin/bookings', protect, restrictTo('admin'), bookingController.getAllBookings);
+
+// Update booking status (admin)
+router.patch('/admin/bookings/:id/status', protect, restrictTo('admin'), bookingController.updateBookingStatus);
+
+// Update payment status (admin)
+router.patch('/admin/bookings/:id/payment', protect, restrictTo('admin'), bookingController.updatePaymentStatus);
+
+// ==================== USER BOOKING ROUTES ====================
+
 // Booking routes
 router.post('/create', protect, createBookingValidation, validate, bookingController.createBooking);
 router.post('/confirm', protect, body('bookingId').notEmpty(), validate, bookingController.confirmBooking);
 router.get('/history', protect, bookingController.getBookingHistory);
-router.get('/:id', protect, bookingController.getBookingDetails);
 router.post('/cancel', protect, cancelBookingValidation, validate, bookingController.cancelBooking);
 
 // Ticket routes
@@ -39,7 +52,8 @@ router.get('/tickets/:id', protect, bookingController.getTicketDetails);
 router.post('/tickets/validate', protect, ticketValidation, validate, bookingController.validateTicket);
 router.get('/tickets/generate-qr/:id', protect, bookingController.generateQRCode);
 router.get('/tickets/download/:id', protect, bookingController.downloadTicket);
-router.get('/admin/bookings', protect, restrictTo('admin'), bookingController.getAllBookings);
-// Add these to bookingRoutes.js
-router.patch('/:id/payment-status', protect, bookingController.updatePaymentStatus);
+
+// Single booking by ID (must be LAST)
+router.get('/:id', protect, bookingController.getBookingDetails);
+
 module.exports = router;
