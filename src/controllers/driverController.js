@@ -25,10 +25,17 @@ exports.getTodayStats = catchAsync(async (req, res, next) => {
   });
 
   const completedTrips = trips.filter(t => t.status === 'completed').length;
-  const totalPassengers = await Booking.countDocuments({
-    tripId: { $in: trips.map(t => t._id) },
-    bookingStatus: 'confirmed'
-  });
+  const bookings = await Booking.find({
+  tripId: { $in: trips.map(t => t._id) },
+  bookingStatus: 'confirmed'
+}).lean();
+
+let totalPassengers = 0;
+
+for (const booking of bookings) {
+  // Count seats/passengers inside each booking
+  totalPassengers += booking.seatNumbers?.length || 0;
+}
 
   const totalCargo = await Cargo.countDocuments({
     tripId: { $in: trips.map(t => t._id) },
@@ -108,58 +115,99 @@ exports.getAssignedTrips = catchAsync(async (req, res, next) => {
   });
 });
 
-// @desc    Get boarding list for trip
+// @desc    Get boarding list for a trip
 // @route   GET /api/driver/boarding-list/:tripId
-// @access  Private (Driver only)
+// @access  Private/Driver
+// @desc    Get boarding list for a trip
+// @route   GET /api/driver/boarding-list/:tripId
+// @access  Private/Driver
 exports.getBoardingList = catchAsync(async (req, res, next) => {
   const { tripId } = req.params;
-
-  const bookings = await Booking.find({
-    tripId,
-    bookingStatus: 'confirmed'
-  }).populate('userId', 'fullName phone email');
-
-  const passengers = [];
-
-  for (const booking of bookings) {
-    const tickets = await Ticket.find({ bookingId: booking._id });
-    
-    for (let i = 0; i < booking.seatNumbers.length; i++) {
-      const seatNumber = booking.seatNumbers[i];
-      const ticket = tickets.find(t => t.seatNumber === seatNumber);
-      const passengerDetail = booking.passengerDetails[i] || {};
-
-      passengers.push({
-        id: ticket?._id || `temp-${Date.now()}-${i}`,
-        name: passengerDetail.name || booking.userId?.fullName || 'Unknown',
-        phone: passengerDetail.phone || booking.userId?.phone,
-        email: passengerDetail.email,
-        seatNumber,
-        ticketNumber: ticket?.ticketNumber || booking._id,
-        checkedIn: ticket?.ticketStatus === 'used' || false,
-        checkedInTime: ticket?.validatedAt,
-        hasCargo: await Cargo.exists({ 
-          tripId, 
-          'metadata.ticketId': ticket?._id 
-        }),
-        specialAssistance: false // This would come from booking metadata
-      });
-    }
+  
+  console.log('========================================');
+  console.log('📋 FETCHING BOARDING LIST');
+  console.log('========================================');
+  console.log(`🚌 Trip ID: ${tripId}`);
+  console.log(`👤 Driver ID: ${req.user.id}`);
+  
+  // First, verify the trip exists and belongs to this driver
+  const trip = await Trip.findById(tripId);
+  if (!trip) {
+    console.error('❌ Trip not found:', tripId);
+    return next(new AppError('Trip not found', 404));
   }
-
+  
+  // Check if this trip is assigned to the driver
+  if (trip.driverId.toString() !== req.user.id) {
+    console.error('❌ Unauthorized - Trip belongs to driver:', trip.driverId);
+    return next(new AppError('Not authorized to view this trip', 403));
+  }
+  
+  console.log('✅ Trip verified:', {
+    id: trip._id,
+    origin: trip.origin,
+    destination: trip.destination,
+    driverId: trip.driverId
+  });
+  
+  // Find all tickets for this trip
+  const Ticket = require('../models/Ticket');
+  const tickets = await Ticket.find({ 
+    tripId: tripId,
+    ticketStatus: { $in: ['issued', 'used'] }  // Include both issued and used
+  }).lean();
+  
+  console.log(`📋 Found ${tickets.length} tickets for trip ${tripId}`);
+  
+  if (tickets.length > 0) {
+    console.log('📊 Ticket summary:');
+    tickets.forEach((ticket, index) => {
+      console.log(`  ${index + 1}. ${ticket.passengerName} - Seat ${ticket.seatNumber} - Status: ${ticket.ticketStatus}`);
+    });
+  }
+  
+  // Transform tickets into passenger list format
+  const passengers = tickets.map(ticket => ({
+    id: ticket._id.toString(),
+    ticketId: ticket._id,
+    ticketNumber: ticket.ticketNumber,
+    name: ticket.passengerName,
+    phone: ticket.passengerPhone,
+    email: ticket.passengerEmail || '',
+    seatNumber: ticket.seatNumber,
+    checkedIn: ticket.ticketStatus === 'used',
+    checkedInTime: ticket.validatedAt,
+    hasCargo: ticket.hasCargo || false,
+    qrCode: ticket.qrCode
+  }));
+  
   // Sort by seat number
   passengers.sort((a, b) => {
-    const aNum = parseInt(a.seatNumber.replace(/\D/g, ''));
-    const bNum = parseInt(b.seatNumber.replace(/\D/g, ''));
-    return aNum - bNum;
+    const seatA = parseInt(a.seatNumber) || 0;
+    const seatB = parseInt(b.seatNumber) || 0;
+    return seatA - seatB;
   });
-
+  
+  console.log(`✅ Returning ${passengers.length} passengers for boarding`);
+  console.log(`📊 Checked in: ${passengers.filter(p => p.checkedIn).length}`);
+  console.log(`⏳ Pending: ${passengers.filter(p => !p.checkedIn).length}`);
+  console.log('========================================\n');
+  
   res.status(200).json({
     success: true,
-    data: passengers
+    data: passengers,
+    metadata: {
+      totalPassengers: passengers.length,
+      checkedIn: passengers.filter(p => p.checkedIn).length,
+      pending: passengers.filter(p => !p.checkedIn).length,
+      tripDetails: {
+        origin: trip.origin,
+        destination: trip.destination,
+        departureTime: trip.departureTime
+      }
+    }
   });
 });
-
 
 
 // @desc    Get passenger list for trip
@@ -587,5 +635,61 @@ exports.updateTripStatus = catchAsync(async (req, res, next) => {
     success: true,
     message: 'Trip status updated successfully',
     data: { status }
+  });
+});
+
+// @desc    Get driver trip history (all trips)
+// @route   GET /api/driver/trips/history
+// @access  Private (Driver only)
+exports.getTripHistory = catchAsync(async (req, res, next) => {
+  const page = parseInt(req.query.page) || 1;
+  const limit = parseInt(req.query.limit) || 20;
+  const skip = (page - 1) * limit;
+  const status = req.query.status;
+  const search = req.query.search;
+
+  console.log('📋 Fetching trip history for driver:', req.user.id);
+  console.log('📊 Query params:', { page, limit, status, search });
+
+  // Build query
+  let query = { driverId: req.user.id };
+  
+  if (status && status !== 'all') {
+    query.status = status;
+  }
+
+  // Get trips with populated data
+  let tripsQuery = Trip.find(query)
+    .populate('routeId')
+    .populate('vehicleId')
+    .sort({ departureTime: -1 }) // Most recent first
+    .skip(skip)
+    .limit(limit);
+
+  // Apply search if provided
+  if (search && search.trim()) {
+    const searchRegex = new RegExp(search, 'i');
+    tripsQuery = tripsQuery.or([
+      { 'routeId.origin': searchRegex },
+      { 'routeId.destination': searchRegex },
+      { origin: searchRegex },
+      { destination: searchRegex }
+    ]);
+  }
+
+  const trips = await tripsQuery.lean();
+  const total = await Trip.countDocuments(query);
+
+  console.log(`✅ Found ${trips.length} trips for driver`);
+
+  res.status(200).json({
+    success: true,
+    data: trips,
+    pagination: {
+      page,
+      limit,
+      total,
+      pages: Math.ceil(total / limit)
+    }
   });
 });

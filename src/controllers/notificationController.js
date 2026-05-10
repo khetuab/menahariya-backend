@@ -240,37 +240,90 @@ exports.unregisterPushToken = catchAsync(async (req, res, next) => {
   });
 });
 
+// In notificationController.js - Add this if missing
+
 // @desc    Get driver notifications
 // @route   GET /api/driver/notifications
-// @access  Private (Driver only)
+// @access  Private/Driver
 exports.getDriverNotifications = catchAsync(async (req, res, next) => {
   const page = parseInt(req.query.page) || 1;
   const limit = parseInt(req.query.limit) || 20;
   const skip = (page - 1) * limit;
 
-  const notifications = await Notification.find({
-    userId: req.user.id,
-    type: { $in: ['trip_assigned', 'trip_update', 'system_alert'] }
-  })
-    .sort({ createdAt: -1 })
-    .skip(skip)
-    .limit(limit)
-    .lean();
+  console.log('🔔 Fetching notifications for driver:', req.user.id);
 
-  const total = await Notification.countDocuments({
-    userId: req.user.id,
-    type: { $in: ['trip_assigned', 'trip_update', 'system_alert'] }
+  // Get notifications for this driver
+  const notifications = await Notification.find({ 
+    userId: req.user.id 
+  })
+  .sort({ createdAt: -1 })
+  .skip(skip)
+  .limit(limit)
+  .lean();
+
+  const total = await Notification.countDocuments({ 
+    userId: req.user.id 
   });
+
+  console.log(`✅ Found ${notifications.length} notifications out of ${total}`);
+
+  // If no notifications, create a welcome notification
+  if (total === 0 && page === 1) {
+    console.log('📝 Creating welcome notification for new driver');
+    
+    const welcomeNotification = await Notification.create({
+      userId: req.user.id,
+      title: 'Welcome to Menahariya!',
+      body: 'Thank you for joining our driver team. You can now receive trip assignments.',
+      type: 'system_alert',
+      isRead: false,
+      createdAt: new Date(),
+      priority: 'normal'
+    });
+    
+    notifications.push(welcomeNotification);
+    
+    // Update total
+    const newTotal = await Notification.countDocuments({ userId: req.user.id });
+    
+    return res.status(200).json({
+      success: true,
+      data: notifications,
+      pagination: {
+        page: page,
+        limit: limit,
+        total: newTotal,
+        pages: Math.ceil(newTotal / limit)
+      }
+    });
+  }
 
   res.status(200).json({
     success: true,
     data: notifications,
     pagination: {
-      page,
-      limit,
-      total,
+      page: page,
+      limit: limit,
+      total: total,
       pages: Math.ceil(total / limit)
     }
+  });
+});
+
+// @desc    Get unread count for driver
+// @route   GET /api/driver/notifications/unread-count
+// @access  Private/Driver
+exports.getDriverUnreadCount = catchAsync(async (req, res, next) => {
+  const count = await Notification.countDocuments({
+    userId: req.user.id,
+    isRead: false
+  });
+
+  console.log(`🔔 Unread count for driver ${req.user.id}: ${count}`);
+
+  res.status(200).json({
+    success: true,
+    count: count
   });
 });
 

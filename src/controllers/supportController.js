@@ -1,30 +1,46 @@
 const SupportTicket = require('../models/SupportTicket');
+const Notification = require('../models/Notification');
+const User = require('../models/User');
 const AppError = require('../utils/AppError');
 const catchAsync = require('../utils/catchAsync');
+const { getIO } = require('../config/socket');
 
 // @desc    Submit support request
 // @route   POST /api/support/contact
 // @access  Public
 exports.submitSupportRequest = catchAsync(async (req, res, next) => {
-  const { name, email, subject, message, userId } = req.body;
-
-  // Validate required fields
+  const { name, email, subject, message } = req.body;
+  
   if (!name || !email || !subject || !message) {
     return next(new AppError('Please provide all required fields', 400));
   }
-
-  // Create support ticket
+  
+  let userId = null;
+  if (req.user && req.user.id) {
+    userId = req.user.id;
+    console.log('✅ Using authenticated user ID:', userId);
+  } else if (req.body.userId) {
+    userId = req.body.userId;
+    console.log('⚠️ Using provided user ID from body:', userId);
+  } else {
+    console.log('⚠️ No userId provided, ticket will be anonymous');
+  }
+  
   const ticket = await SupportTicket.create({
     name,
     email,
     subject,
     message,
-    userId: userId || null,
+    userId: userId,
   });
-
-  // TODO: Send email notification to admin (optional)
-  // await sendEmailToAdmin(ticket);
-
+  
+  console.log('✅ Ticket created:', {
+    ticketId: ticket._id,
+    userId: ticket.userId,
+    email: ticket.email,
+    subject: ticket.subject
+  });
+  
   res.status(201).json({
     success: true,
     message: 'Support request submitted successfully',
@@ -40,9 +56,41 @@ exports.submitSupportRequest = catchAsync(async (req, res, next) => {
 // @route   GET /api/support/my-tickets
 // @access  Private
 exports.getMyTickets = catchAsync(async (req, res, next) => {
-  const tickets = await SupportTicket.find({ userId: req.user.id })
+  const userId = req.user.id;
+  const userEmail = req.user.email;
+  
+  console.log('🔍 Fetching tickets for user:', { userId, userEmail });
+  
+  let tickets = [];
+  
+  // Strategy 1: Find by userId
+  tickets = await SupportTicket.find({ userId: userId })
     .sort({ createdAt: -1 });
-
+  
+  console.log(`📊 Found ${tickets.length} tickets by userId`);
+  
+  // Strategy 2: If no tickets found by userId, try by email
+  if (tickets.length === 0 && userEmail) {
+    console.log(`🔍 Trying to find tickets by email: ${userEmail}`);
+    tickets = await SupportTicket.find({ email: userEmail })
+      .sort({ createdAt: -1 });
+    
+    console.log(`📊 Found ${tickets.length} tickets by email`);
+    
+    if (tickets.length > 0) {
+      const updateResult = await SupportTicket.updateMany(
+        { email: userEmail, userId: { $ne: userId } },
+        { userId: userId }
+      );
+      console.log(`🔄 Updated ${updateResult.modifiedCount} tickets with userId`);
+      
+      if (updateResult.modifiedCount > 0) {
+        tickets = await SupportTicket.find({ userId: userId })
+          .sort({ createdAt: -1 });
+      }
+    }
+  }
+  
   res.status(200).json({
     success: true,
     data: tickets,
@@ -94,10 +142,8 @@ exports.updateTicketStatus = catchAsync(async (req, res, next) => {
 
   ticket.status = status || ticket.status;
   
-  // If admin added a response
   let newResponseAdded = false;
   if (adminResponse) {
-    // Store previous response to track if new
     const previousResponse = ticket.adminResponse;
     ticket.adminResponse = adminResponse;
     newResponseAdded = previousResponse !== adminResponse;
@@ -109,9 +155,7 @@ exports.updateTicketStatus = catchAsync(async (req, res, next) => {
 
   await ticket.save();
 
-  // Send notification to user if there's a new response
   if (newResponseAdded && ticket.userId) {
-    // Create notification in database
     const notification = await Notification.create({
       userId: ticket.userId,
       title: 'Support Ticket Update',
@@ -125,7 +169,6 @@ exports.updateTicketStatus = catchAsync(async (req, res, next) => {
       isRead: false,
     });
 
-    // Emit socket event for real-time notification
     try {
       const io = getIO();
       io.to(`user:${ticket.userId}`).emit('new_notification', {
@@ -147,8 +190,6 @@ exports.updateTicketStatus = catchAsync(async (req, res, next) => {
   });
 });
 
-// Add this method to supportController.js
-
 // @desc    Add reply to support ticket
 // @route   POST /api/support/:ticketId/reply
 // @access  Private (Admin or Ticket Owner)
@@ -162,13 +203,11 @@ exports.addReply = catchAsync(async (req, res, next) => {
     return next(new AppError('Reply message is required', 400));
   }
 
-  // Find the ticket
   const ticket = await SupportTicket.findById(ticketId);
   if (!ticket) {
     return next(new AppError('Ticket not found', 404));
   }
 
-  // Check authorization: admin or ticket owner
   const isAdmin = userRole === 'admin';
   const isOwner = ticket.userId && ticket.userId.toString() === userId;
 
@@ -176,7 +215,6 @@ exports.addReply = catchAsync(async (req, res, next) => {
     return next(new AppError('Not authorized to reply to this ticket', 403));
   }
 
-  // Create reply object
   const reply = {
     userId: userId,
     userRole: userRole,
@@ -184,16 +222,13 @@ exports.addReply = catchAsync(async (req, res, next) => {
     createdAt: new Date(),
   };
 
-  // Initialize replies array if it doesn't exist
   if (!ticket.replies) {
     ticket.replies = [];
   }
 
   ticket.replies.push(reply);
 
-  // Update ticket status if needed
   if (!isAdmin && ticket.status === 'closed') {
-    // If user replies to a closed ticket, reopen it
     ticket.status = 'in_progress';
   } else if (isAdmin && ticket.status === 'pending') {
     ticket.status = 'in_progress';
@@ -201,11 +236,7 @@ exports.addReply = catchAsync(async (req, res, next) => {
 
   await ticket.save();
 
-  // Send notification to the other party
-  const Notification = require('../models/Notification');
-  const { getIO } = require('../config/socket');
-
-  const targetUserId = isAdmin ? ticket.userId : ticket.userId; // For now, notify user
+  const targetUserId = isAdmin ? ticket.userId : ticket.userId;
   if (targetUserId) {
     const notification = await Notification.create({
       userId: targetUserId,
@@ -221,7 +252,6 @@ exports.addReply = catchAsync(async (req, res, next) => {
       isRead: false,
     });
 
-    // Emit socket event
     try {
       const io = getIO();
       io.to(`user:${targetUserId}`).emit('new_notification', {
@@ -259,7 +289,6 @@ exports.getTicketReplies = catchAsync(async (req, res, next) => {
     return next(new AppError('Ticket not found', 404));
   }
 
-  // Check authorization
   const isAdmin = userRole === 'admin';
   const isOwner = ticket.userId && ticket.userId.toString() === userId;
 
@@ -267,8 +296,6 @@ exports.getTicketReplies = catchAsync(async (req, res, next) => {
     return next(new AppError('Not authorized to view this ticket', 403));
   }
 
-  // Populate user details for replies
-  const User = require('../models/User');
   const repliesWithUserInfo = await Promise.all(
     (ticket.replies || []).map(async (reply) => {
       let userInfo = null;

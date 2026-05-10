@@ -78,7 +78,7 @@ bookingSchema.virtual('tickets', {
 });
 
 // Auto-expire pending bookings
-bookingSchema.index({ expiryDate: 1 }, { expireAfterSeconds: 0 });
+//bookingSchema.index({ expiryDate: 1 }, { expireAfterSeconds: 0 });
 
 // Method to check if booking is expired
 bookingSchema.methods.isExpired = function() {

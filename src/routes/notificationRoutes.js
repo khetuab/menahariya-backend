@@ -18,6 +18,24 @@ const notificationSettingsValidation = [
   body('typeSettings').optional().isObject()
 ];
 
+router.get('/driver/notifications', 
+  protect, 
+  restrictTo('driver'), 
+  notificationController.getDriverNotifications
+);
+
+router.get('/driver/notifications/unread-count', 
+  protect, 
+  restrictTo('driver'), 
+  notificationController.getDriverUnreadCount
+);
+
+router.patch('/driver/notifications/mark-all-read', 
+  protect, 
+  restrictTo('driver'), 
+  notificationController.markAllDriverNotificationsAsRead
+);
+
 // General notification routes
 router.get('/all', protect, notificationController.getAllNotifications);
 router.get('/unread', protect, notificationController.getUnreadNotifications);
@@ -35,8 +53,9 @@ router.put('/settings', protect, notificationSettingsValidation, validate, notif
 router.post('/register-token', protect, pushTokenValidation, validate, notificationController.registerPushToken);
 router.post('/unregister-token', protect, body('token').notEmpty(), validate, notificationController.unregisterPushToken);
 
-// Driver specific notification routes
-router.get('/driver/all', protect, restrictTo('driver'), notificationController.getDriverNotifications);
-router.patch('/driver/mark-all-read', protect, restrictTo('driver'), notificationController.markAllDriverNotificationsAsRead);
-
+// // Driver specific notification routes
+// //router.get('/driver/all', protect, restrictTo('driver'), notificationController.getDriverNotifications);
+// router.patch('/driver/mark-all-read', protect, restrictTo('driver'), notificationController.markAllDriverNotificationsAsRead);
+// // In notificationRoutes.js - Add this route
+// router.get('/driver/notifications', protect, restrictTo('driver'), notificationController.getDriverNotifications);
 module.exports = router;

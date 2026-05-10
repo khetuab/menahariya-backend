@@ -14,6 +14,17 @@ const { sendNotification } = require('../utils/notifications');
 // @desc    Create booking
 // @route   POST /api/bookings/create
 // @access  Private
+// In bookingController.js
+
+// @desc    Create booking
+// @route   POST /api/bookings/create
+// @access  Private
+// @desc    Create booking
+// @route   POST /api/bookings/create
+// @access  Private
+// @desc    Create booking
+// @route   POST /api/bookings/create
+// @access  Private
 exports.createBooking = catchAsync(async (req, res, next) => {
   const {
     tripId,
@@ -27,87 +38,125 @@ exports.createBooking = catchAsync(async (req, res, next) => {
     mealPreferences
   } = req.body;
 
+  console.log('========================================');
+  console.log('📝 CREATING BOOKING');
+  console.log('========================================');
+  console.log('📦 Request body:', JSON.stringify(req.body, null, 2));
+  console.log('👤 User ID:', req.user.id);
+
+  // Validate required fields
+  if (!tripId) {
+    console.error('❌ Missing tripId');
+    return next(new AppError('Trip ID is required', 400));
+  }
+
+  if (!seatNumbers || seatNumbers.length === 0) {
+    console.error('❌ Missing seatNumbers');
+    return next(new AppError('At least one seat is required', 400));
+  }
+
+  if (!passengers || passengers.length === 0) {
+    console.error('❌ Missing passengers');
+    return next(new AppError('Passenger details are required', 400));
+  }
+
   // Validate trip
+  console.log('🔍 Finding trip:', tripId);
   const trip = await Trip.findById(tripId).populate('routeId').populate('vehicleId');
+  
   if (!trip) {
+    console.error('❌ Trip not found:', tripId);
     return next(new AppError('Trip not found', 404));
   }
-
-  // Check if trip is available
-  // To (for testing only):
-if (trip.status !== 'scheduled') {
-  console.log('⚠️ Bypassing trip availability check for testing');
-  // Allow anyway for testing
-}
-
-  // Check seat availability
-  const seats = await Seat.find({
-    tripId,
-    number: { $in: seatNumbers }
+  
+  console.log('✅ Trip found:', {
+    id: trip._id,
+    origin: trip.routeId?.origin || trip.origin,
+    destination: trip.routeId?.destination || trip.destination,
+    status: trip.status
   });
 
-  const unavailableSeats = seats.filter(s => s.status !== 'available');
-  if (unavailableSeats.length > 0) {
-    return next(new AppError(
-      `Seats ${unavailableSeats.map(s => s.number).join(', ')} are not available`,
-      409
-    ));
-  }
-
-  // Calculate totals
+  // Calculate insurance fee if selected
   let finalAmount = totalAmount;
-  let walletDeduction = 0;
   let insuranceFee = 0;
-
-  // Apply wallet balance if selected
-  if (useWalletBalance) {
-    const user = await User.findById(req.user.id);
-    if (user.walletBalance > 0) {
-      walletDeduction = Math.min(user.walletBalance, finalAmount);
-      finalAmount -= walletDeduction;
-    }
-  }
-
-  // Add insurance fee if selected
+  
   if (insuranceSelected) {
-    insuranceFee = totalAmount * 0.05; // 5% insurance fee
+    insuranceFee = totalAmount * 0.05;
     finalAmount += insuranceFee;
+    console.log(`💰 Insurance fee: ${insuranceFee}, Total with insurance: ${finalAmount}`);
   }
 
-  // Create booking
+  // Prepare passenger details - ensure all required fields
+  const passengerDetails = passengers.map(p => ({
+    name: p.name,
+    phone: p.phone || '',
+    email: p.email || null,
+    seatNumber: p.seatNumber || seatNumbers[passengers.indexOf(p)]
+  }));
+
+  console.log('📝 Creating booking document with fields that match schema...');
+  
+  // Create booking - ONLY with fields that exist in schema
   const booking = await Booking.create({
     userId: req.user.id,
-    tripId,
-    seatNumbers,
-    passengerDetails: passengers,
+    tripId: tripId,
+    seatNumbers: seatNumbers,
+    passengerDetails: passengerDetails,
     totalAmount: finalAmount,
-    insuranceSelected,
-    insuranceFee,
-    paymentMethod,
-    specialRequests,
-    mealPreferences,
+    paymentMethod: paymentMethod || null,
+    paymentStatus: 'pending',
+    bookingStatus: 'pending',
+    insuranceSelected: insuranceSelected || false,
+    insuranceFee: insuranceFee,
+    mealPreferences: mealPreferences || [],
+    specialRequests: specialRequests || null,
     expiryDate: new Date(Date.now() + 30 * 60 * 1000) // 30 minutes
   });
 
+  console.log('✅ Booking created successfully:', {
+    id: booking._id,
+    bookingStatus: booking.bookingStatus,
+    passengerCount: booking.passengerDetails.length,
+    totalAmount: booking.totalAmount
+  });
+
   // Lock seats temporarily
-  await Seat.updateMany(
-    { tripId, number: { $in: seatNumbers } },
-    {
-      status: 'locked',
-      lockedUntil: new Date(Date.now() + 30 * 60 * 1000),
-      lockedBy: req.user.id
-    }
-  );
+  console.log('🔒 Locking seats:', seatNumbers);
+  const Seat = require('../models/Seat');
+  
+  for (const seatNumber of seatNumbers) {
+    await Seat.findOneAndUpdate(
+      { tripId, number: seatNumber },
+      {
+        status: 'locked',
+        lockedUntil: new Date(Date.now() + 30 * 60 * 1000),
+        lockedBy: req.user.id
+      },
+      { upsert: true }
+    );
+  }
+  console.log('✅ Seats locked successfully');
 
   // Notify via socket
-  const io = getIO();
-  seatNumbers.forEach(seatNumber => {
-    io.to(`trip:${tripId}`).emit('seat_locked', {
-      tripId,
-      seatNumber,
-      lockedUntil: booking.expiryDate
-    });
-  });
+  try {
+    const io = require('../config/socket').getIO();
+    if (io) {
+      seatNumbers.forEach(seatNumber => {
+        io.to(`trip:${tripId}`).emit('seat_locked', {
+          tripId,
+          seatNumber,
+          lockedUntil: booking.expiryDate
+        });
+      });
+      console.log('📡 Socket notifications sent');
+    }
+  } catch (socketError) {
+    console.log('⚠️ Socket notification error:', socketError.message);
+  }
+
+  console.log('========================================');
+  console.log('✅ BOOKING CREATED SUCCESSFULLY');
+  console.log('========================================');
 
   res.status(201).json({
     success: true,
@@ -122,120 +171,154 @@ exports.getAllBookings = async (req, res) => {
 };
 // @desc    Confirm booking
 // @route   POST /api/bookings/confirm
+// @access  Private// @desc    Confirm booking and create tickets after payment
+// @route   POST /api/bookings/confirm
+// @access  Private
+// @desc    Confirm booking and create tickets after payment
+// @route   POST /api/bookings/confirm
 // @access  Private
 exports.confirmBooking = catchAsync(async (req, res, next) => {
-  const { bookingId } = req.body;
+  const { bookingId, paymentReference } = req.body;
 
-  const booking = await Booking.findById(bookingId)
-    .populate('tripId')
-    .populate('userId');
+  console.log('✅ Confirming booking:', bookingId);
 
+  if (!bookingId) {
+    return next(new AppError('Booking ID is required', 400));
+  }
+
+  // Find booking
+  const booking = await Booking.findById(bookingId);
   if (!booking) {
     return next(new AppError('Booking not found', 404));
   }
 
-  if (booking.bookingStatus !== 'pending') {
-    return next(new AppError('Booking cannot be confirmed', 400));
+  // Check if already confirmed
+  if (booking.bookingStatus === 'confirmed') {
+    console.log('⚠️ Booking already confirmed:', bookingId);
+    return res.status(200).json({
+      success: true,
+      message: 'Booking already confirmed',
+      data: booking
+    });
   }
 
+  // Check if expired
   if (booking.isExpired()) {
-    booking.bookingStatus = 'expired';
-    await booking.save();
-
-    // Release locked seats
-    await Seat.updateMany(
-      { tripId: booking.tripId._id, number: { $in: booking.seatNumbers } },
-      { status: 'available', lockedUntil: null, lockedBy: null }
-    );
-
-    return next(new AppError('Booking has expired', 410));
+    return next(new AppError('Booking expired. Please create new booking.', 400));
   }
 
-  // Check payment status
-  const payment = await Payment.findOne({ bookingId, status: 'completed' });
-  if (!payment) {
-    return next(new AppError('Payment not completed', 402));
+  // Get trip details
+  const Trip = require('../models/Trip');
+  const trip = await Trip.findById(booking.tripId).populate('routeId').populate('vehicleId');
+  if (!trip) {
+    return next(new AppError('Trip not found', 404));
   }
 
   // Update booking status
   booking.bookingStatus = 'confirmed';
   booking.paymentStatus = 'paid';
+  if (paymentReference) {
+    // Add payment reference to metadata since it's not in schema
+    booking.metadata = booking.metadata || {};
+    booking.metadata.paymentReference = paymentReference;
+    booking.metadata.confirmedAt = new Date();
+  }
   await booking.save();
 
-  // Update seat status to booked
-  await Seat.updateMany(
-    { tripId: booking.tripId._id, number: { $in: booking.seatNumbers } },
-    { status: 'booked', bookedAt: new Date(), bookedBy: req.user.id }
-  );
+  console.log('✅ Booking confirmed:', bookingId);
 
-  // Update trip available seats
-  await Trip.findByIdAndUpdate(booking.tripId._id, {
-    $inc: { availableSeats: -booking.seatNumbers.length }
-  });
-
-  // Create tickets for each seat
+  // Create tickets for each passenger
+  const crypto = require('crypto');
+  const Ticket = require('../models/Ticket');
   const tickets = [];
-  for (let i = 0; i < booking.seatNumbers.length; i++) {
+
+  for (let i = 0; i < booking.passengerDetails.length; i++) {
+    const passenger = booking.passengerDetails[i];
     const seatNumber = booking.seatNumbers[i];
-    const passenger = booking.passengerDetails[i] || booking.passengerDetails[0];
     
-    // Calculate individual ticket price
-    const individualPrice = booking.totalAmount / booking.seatNumbers.length;
+    // Generate unique ticket number
+    const ticketNumber = `TKT${Date.now()}${i}${Math.floor(Math.random() * 10000)}`;
     
-    // Create ticket - let the pre-save hook generate the QR code
-    const ticketData = {
+    // Generate QR code
+    const qrData = `${booking.tripId}|${seatNumber}|${booking.userId}|${Date.now()}`;
+    const qrCode = crypto.createHash('md5').update(qrData).digest('hex');
+    
+    const ticket = await Ticket.create({
+      ticketNumber: ticketNumber,
+      tripId: booking.tripId,
       bookingId: booking._id,
-      tripId: booking.tripId._id,
-      passengerId: booking.userId._id,
-      passengerName: passenger.name || booking.userId.fullName,
-      passengerPhone: passenger.phone || booking.userId.phone,
+      passengerId: booking.userId,
+      passengerName: passenger.name,
+      passengerPhone: passenger.phone,
       passengerEmail: passenger.email || null,
       seatNumber: seatNumber,
-      price: individualPrice,
-      insuranceFee: booking.insuranceFee ? booking.insuranceFee / booking.seatNumbers.length : 0,
-      totalAmount: individualPrice,
-      paymentStatus: 'paid',
+      price: booking.totalAmount / booking.passengerDetails.length,
+      totalAmount: booking.totalAmount,
+      insuranceFee: booking.insuranceFee / booking.passengerDetails.length,
+      status: 'issued',
       ticketStatus: 'issued',
-      origin: booking.tripId.routeId?.origin || '',
-      destination: booking.tripId.routeId?.destination || '',
-      departureTime: booking.tripId.departureTime,
-      busType: booking.tripId.vehicleId?.type || 'Standard'
-    };
+      paymentStatus: 'paid',
+      origin: trip.routeId?.origin || trip.origin,
+      destination: trip.routeId?.destination || trip.destination,
+      departureTime: trip.departureTime,
+      arrivalTime: trip.arrivalTime,
+      busType: trip.vehicleId?.type || 'Standard',
+      qrCode: qrCode,
+      issuedAt: new Date()
+    });
     
-    const ticket = await Ticket.create(ticketData);
     tickets.push(ticket);
+    console.log(`🎫 Ticket created for ${passenger.name} - Seat ${seatNumber} - Ticket# ${ticketNumber}`);
   }
 
-  // Update user loyalty points
-  const user = await User.findById(req.user.id);
-  user.loyaltyPoints += Math.floor(booking.totalAmount / 10);
-  if (user.updateLoyaltyTier) {
-    user.updateLoyaltyTier();
+  // Update booking with ticket IDs (store in metadata since no ticketIds field in schema)
+  booking.metadata = booking.metadata || {};
+  booking.metadata.ticketIds = tickets.map(t => t._id);
+  await booking.save();
+
+  // Update seats to booked status
+  const Seat = require('../models/Seat');
+  for (const seatNumber of booking.seatNumbers) {
+    await Seat.findOneAndUpdate(
+      { tripId: booking.tripId, number: seatNumber },
+      {
+        status: 'booked',
+        bookedBy: booking.userId,
+        bookedAt: new Date(),
+        lockedUntil: null,
+        lockedBy: null
+      },
+      { upsert: true }
+    );
   }
-  await user.save();
+  console.log(`✅ Seats ${booking.seatNumbers.join(', ')} updated to booked status`);
 
   // Send notifications
-  await sendNotification(req.user.id, {
-    title: 'Booking Confirmed',
-    body: `Your booking for ${booking.tripId.routeId?.origin || 'origin'} to ${booking.tripId.routeId?.destination || 'destination'} has been confirmed.`,
-    type: 'booking',
-    data: { bookingId: booking._id, tickets: tickets.map(t => t._id) }
-  });
-
-  // Notify via socket
-  const io = getIO();
-  io.to(`user:${req.user.id}`).emit('booking_confirmed', {
-    bookingId: booking._id,
-    tickets
-  });
+  try {
+    const io = require('../config/socket').getIO();
+    if (io) {
+      io.to(`user:${booking.userId}`).emit('booking_confirmed', {
+        bookingId: booking._id,
+        tickets: tickets.map(t => ({ 
+          id: t._id, 
+          ticketNumber: t.ticketNumber, 
+          seatNumber: t.seatNumber,
+          passengerName: t.passengerName
+        }))
+      });
+      console.log('📡 Socket notification sent to user');
+    }
+  } catch (socketError) {
+    console.log('⚠️ Socket notification failed:', socketError.message);
+  }
 
   res.status(200).json({
     success: true,
+    message: 'Booking confirmed and tickets created successfully',
     data: {
       booking,
       tickets
-    },
-    message: 'Booking confirmed successfully'
+    }
   });
 });
 

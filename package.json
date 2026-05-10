@@ -36,8 +36,7 @@
     "qrcode": "^1.5.4",
     "sharp": "^0.34.5",
     "socket.io": "^4.8.3",
-    "speakeasy": "^2.0.0",
-    "twilio": "^5.12.2"
+    "speakeasy": "^2.0.0"
   },
   "devDependencies": {
     "@types/qrcode": "^1.5.6",

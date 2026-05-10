@@ -27,7 +27,8 @@ const adminRoutes = require('./src/routes/adminRoutes');
 const routeRoutes = require('./src/routes/routeRoutes');
 const vehicleRoutes = require('./src/routes/vehicleRoutes');
 const supportRoutes = require('./src/routes/supportRoutes');
-
+const staffRoutes = require('./src/routes/staffRoutes');
+const promotionRoutes = require('./src/routes/promotionRoutes');
 
 // Import middleware
 const { errorHandler } = require('./src/middleware/errorHandler');
@@ -55,6 +56,7 @@ const allowedOrigins = [
   'http://10.156.108.200:5000',
   'http://192.168.137.1:5000',
   'http://10.194.117.58:5000',
+  'https://menahariya-backend.onrender.com',
   process.env.CLIENT_URL
 ].filter(Boolean); // Remove any null/undefined values
 
@@ -144,7 +146,12 @@ app.use('/api/routes', routeRoutes);
 app.use('/api/vehicles', vehicleRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/support', supportRoutes);
-
+app.use('/api/staff', staffRoutes);
+app.use('/api/', promotionRoutes);
+// In server.js, after all routes are mounted, add this debug:
+console.log('\n🔍 Checking promotion routes registration...');
+console.log('Promotion routes file loaded:', !!promotionRoutes);
+console.log('Promotion routes registered at: /api/promotions');
 
 // Health check route
 app.get('/health', (req, res) => {

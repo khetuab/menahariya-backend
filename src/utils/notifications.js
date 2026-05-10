@@ -4,67 +4,67 @@ const Notification = require('../models/Notification');
 const User = require('../models/User');
 const { getIO } = require('../config/socket');
 
-/**
- * Send a notification to a user
- * @param {string} userId - The user ID to send notification to
- * @param {Object} notificationData - The notification data
- * @param {string} notificationData.title - Notification title
- * @param {string} notificationData.body - Notification body
- * @param {string} notificationData.type - Notification type (booking, payment, trip, cargo, promo, system)
- * @param {Object} notificationData.data - Additional data to store with notification
- * @param {string} notificationData.imageUrl - Optional image URL
- * @param {string} notificationData.actionUrl - Optional action URL
- * @param {string} notificationData.priority - Priority level (high, normal, low)
- * @returns {Promise<Object>} - The created notification
- */
-exports.sendNotification = async (userId, notificationData) => {
-  try {
-    // Create notification in database
-    const notification = await Notification.create({
-      userId,
-      title: notificationData.title,
-      body: notificationData.body,
-      type: notificationData.type || 'system',
-      data: notificationData.data || {},
-      imageUrl: notificationData.imageUrl,
-      actionUrl: notificationData.actionUrl,
-      priority: notificationData.priority || 'normal',
-      isRead: false
-    });
+// /**
+//  * Send a notification to a user
+//  * @param {string} userId - The user ID to send notification to
+//  * @param {Object} notificationData - The notification data
+//  * @param {string} notificationData.title - Notification title
+//  * @param {string} notificationData.body - Notification body
+//  * @param {string} notificationData.type - Notification type (booking, payment, trip, cargo, promo, system)
+//  * @param {Object} notificationData.data - Additional data to store with notification
+//  * @param {string} notificationData.imageUrl - Optional image URL
+//  * @param {string} notificationData.actionUrl - Optional action URL
+//  * @param {string} notificationData.priority - Priority level (high, normal, low)
+//  * @returns {Promise<Object>} - The created notification
+//  */
+// exports.sendNotification = async (userId, notificationData) => {
+//   try {
+//     // Create notification in database
+//     const notification = await Notification.create({
+//       userId,
+//       title: notificationData.title,
+//       body: notificationData.body,
+//       type: notificationData.type || 'system',
+//       data: notificationData.data || {},
+//       imageUrl: notificationData.imageUrl,
+//       actionUrl: notificationData.actionUrl,
+//       priority: notificationData.priority || 'normal',
+//       isRead: false
+//     });
 
-    // Get user's push tokens for push notifications
-    const user = await User.findById(userId);
+//     // Get user's push tokens for push notifications
+//     const user = await User.findById(userId);
     
-    // Send real-time notification via socket
-    const io = getIO();
-    io.to(`user:${userId}`).emit('new_notification', notification);
+//     // Send real-time notification via socket
+//     const io = getIO();
+//     io.to(`user:${userId}`).emit('new_notification', notification);
 
-    // Send push notification if user has push tokens
-    if (user && user.metadata && user.metadata.pushTokens && user.metadata.pushTokens.length > 0) {
-      await exports.sendPushNotification(user.metadata.pushTokens, {
-        title: notificationData.title,
-        body: notificationData.body,
-        data: notificationData.data,
-        imageUrl: notificationData.imageUrl
-      });
-    }
+//     // Send push notification if user has push tokens
+//     if (user && user.metadata && user.metadata.pushTokens && user.metadata.pushTokens.length > 0) {
+//       await exports.sendPushNotification(user.metadata.pushTokens, {
+//         title: notificationData.title,
+//         body: notificationData.body,
+//         data: notificationData.data,
+//         imageUrl: notificationData.imageUrl
+//       });
+//     }
 
-    // Send email notification if enabled
-    if (user && user.email && user.metadata?.notificationSettings?.emailEnabled) {
-      await exports.sendEmailNotification(user.email, notificationData);
-    }
+//     // Send email notification if enabled
+//     if (user && user.email && user.metadata?.notificationSettings?.emailEnabled) {
+//       await exports.sendEmailNotification(user.email, notificationData);
+//     }
 
-    // Send SMS notification if enabled
-    if (user && user.phone && user.metadata?.notificationSettings?.smsEnabled) {
-      await exports.sendSMSNotification(user.phone, notificationData);
-    }
+//     // Send SMS notification if enabled
+//     if (user && user.phone && user.metadata?.notificationSettings?.smsEnabled) {
+//       await exports.sendSMSNotification(user.phone, notificationData);
+//     }
 
-    return notification;
-  } catch (error) {
-    console.error('Error sending notification:', error);
-    return null;
-  }
-};
+//     return notification;
+//   } catch (error) {
+//     console.error('Error sending notification:', error);
+//     return null;
+//   }
+// };
 
 /**
  * Send push notification to user's devices
@@ -136,37 +136,7 @@ exports.sendEmailNotification = async (email, notificationData) => {
   }
 };
 
-/**
- * Send SMS notification
- * @param {string} phone - Recipient phone number
- * @param {Object} notificationData - Notification data
- */
-exports.sendSMSNotification = async (phone, notificationData) => {
-  try {
-    // This would integrate with Twilio or similar SMS service
-    const twilio = require('twilio');
-    
-    if (process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN) {
-      const client = twilio(
-        process.env.TWILIO_ACCOUNT_SID,
-        process.env.TWILIO_AUTH_TOKEN
-      );
 
-      const message = await client.messages.create({
-        body: `${notificationData.title}: ${notificationData.body}`,
-        from: process.env.TWILIO_PHONE_NUMBER,
-        to: phone
-      });
-
-      console.log(`📱 SMS sent to ${phone}: ${message.sid}`);
-    } else {
-      // Development mode - just log
-      console.log(`📱 SMS would be sent to ${phone}: ${notificationData.title} - ${notificationData.body}`);
-    }
-  } catch (error) {
-    console.error('Error sending SMS notification:', error);
-  }
-};
 
 /**
  * Send bulk notifications to multiple users

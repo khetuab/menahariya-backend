@@ -11,6 +11,7 @@ const fs = require('fs');
 const Booking = require('../models/Booking');  
 // ==================== Dashboard Routes ====================
 const notificationController = require('../controllers/notificationController');
+const adminDriverController = require('../controllers/adminDriverController');
 // All admin routes require authentication and admin role
 router.use(protect, restrictTo('admin'));
 
@@ -1963,5 +1964,7 @@ router.delete('/cargo/:id', protect, restrictTo('admin'), async (req, res) => {
     res.status(500).json({ success: false, message: error.message });
   }
 });
-
+router.post('/drivers/check-availability', adminDriverController.checkDriverAvailability);
+router.get('/drivers/available', adminDriverController.getAvailableDrivers);
+router.post('/trips/:tripId/auto-assign-driver', adminDriverController.autoAssignDriver);
 module.exports = router;
